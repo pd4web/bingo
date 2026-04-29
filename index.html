@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cross-State Multiplayer Bingo</title>
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <style>
+        :root { --primary: #ff4d4d; --bg: #f0f2f5; --green: #2ecc71; --dark: #2c3e50; }
+        body { font-family: 'Segoe UI', Tahoma, sans-serif; background: var(--bg); display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 15px; }
+        .main-layout { display: flex; gap: 20px; flex-wrap: wrap; justify-content: center; max-width: 1200px; width: 100%; }
+        .container, .chat-container { background: white; padding: 25px; border-radius: 20px; box-shadow: 0 10px 40px rgba(0,0,0,0.1); }
+        .container { width: 360px; text-align: center; }
+        .chat-container { width: 320px; height: 620px; display: flex; flex-direction: column; }
+        .conn-box { background: #fdfdfd; padding: 15px; border-radius: 12px; border: 1px solid #eee; margin-bottom: 20px; }
+        .id-display { display: flex; align-items: center; gap: 8px; background: #eee; padding: 10px; border-radius: 8px; margin: 8px 0; font-family: monospace; font-size: 0.85rem; word-break: break-all; }
+        .mic-btn { background: #fff; border: 3px solid #eee; border-radius: 50%; width: 50px; height: 50px; cursor: pointer; display: flex; align-items: center; justify-content: center; margin: 0 auto 15px; transition: 0.3s; }
+        .mic-btn svg { width: 22px; height: 22px; fill: #bbb; }
+        .mic-btn.active { border-color: var(--green); background: rgba(46, 204, 113, 0.1); }
+        .mic-btn.active svg { fill: var(--green); }
+        .bingo-board { display: grid; grid-template-columns: repeat(5, 62px); gap: 6px; justify-content: center; margin: 15px 0; }
+        .cell { width: 62px; height: 62px; background: #fff; border: 1px solid #ddd; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-weight: bold; cursor: pointer; font-size: 1.1rem; user-select: none; transition: 0.2s; }
+        .cell.marked { background: var(--primary); color: white; border-color: var(--primary); transform: scale(0.92); }
+        .bingo-letters { display: flex; justify-content: center; gap: 12px; }
+        .letter { font-size: 2rem; font-weight: 900; color: #e0e0e0; transition: 0.3s; }
+        .letter.active { color: var(--primary); }
+        #chat-box { flex: 1; overflow-y: auto; background: #fafafa; border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; border: 1px solid #eee; margin-bottom: 10px; font-size: 0.9rem; }
+        .msg { padding: 8px 12px; border-radius: 12px; max-width: 85%; line-height: 1.4; }
+        .msg.me { background: var(--dark); color: white; align-self: flex-end; }
+        .msg.friend { background: #e9e9e9; color: #333; align-self: flex-start; }
+        .msg.system { background: transparent; color: #999; font-style: italic; align-self: center; font-size: 0.75rem; text-align: center; }
+        input { padding: 10px; border: 1px solid #ddd; border-radius: 6px; outline: none; box-sizing: border-box; }
+        .btn { background: var(--dark); color: white; border: none; padding: 10px 15px; border-radius: 6px; font-weight: bold; cursor: pointer; }
+        .copy-btn { padding: 4px 8px; font-size: 0.7rem; background: #333; color: white; border: none; border-radius: 4px; cursor: pointer; }
+    </style>
+</head>
+<body>
+    <div class="main-layout">
+        <div class="container">
+            <div class="conn-box">
+                <span style="font-size: 0.8rem; font-weight: bold;">Your Connection ID:</span>
+                <div class="id-display">
+                    <span id="my-id">Waking up server...</span>
+                    <button class="copy-btn" onclick="copyId()">Copy</button>
+                </div>
+                <div style="display: flex; gap: 5px; margin-top: 10px;">
+                    <input type="text" id="peer-id" placeholder="Paste Friend's ID" style="flex:1">
+                    <button class="btn" onclick="connectToFriend()">Connect</button>
+                </div>
+                <div id="status-tag" style="font-size: 0.7rem; color: #888; margin-top: 8px;">Status: Offline</div>
+            </div>
+
+            <button id="voice-btn" class="mic-btn" onclick="toggleVoice()">
+                <svg viewBox="0 0 24 24"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg>
+            </button>
+
+            <div class="bingo-board" id="board"></div>
+            <div class="bingo-letters">
+                <span class="letter">B</span><span class="letter">I</span><span class="letter">N</span><span class="letter">G</span><span class="letter">O</span>
+            </div>
+            <button class="btn" style="width: 100%; margin-top: 15px;" onclick="setupNewGame()">Generate Board</button>
+            <div id="game-msg" style="margin-top: 10px; font-weight: bold; color: var(--primary);"></div>
+        </div>
+
+        <div class="chat-container">
+            <div style="font-weight: bold; margin-bottom: 10px;">Live Chat</div>
+            <div id="chat-box"></div>
+            <div style="display: flex; gap: 5px;">
+                <input type="text" id="chat-msg" placeholder="Type..." style="flex: 1;" onkeypress="if(event.key==='Enter') sendChat()">
+                <button class="btn" onclick="sendChat()">Send</button>
+            </div>
+        </div>
+    </div>
+
+    <audio id="remote-audio" autoplay></audio>
+
+    <script>
+        let peer, conn, localStream, currentLines = 0;
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+        // NETWORK CONFIG: Using multiple STUN and TURN relays for out-of-state connection
+        peer = new Peer({
+            config: {
+                'iceServers': [
+                    { urls: 'stun:stun.l.google.com:19302' },
+                    { urls: 'stun:stun1.l.google.com:19302' },
+                    { urls: 'stun:stun2.l.google.com:19302' },
+                    { 
+                        urls: 'turn:openrelay.metered.ca:80', 
+                        username: 'openrelayproject', 
+                        credential: 'openrelayproject' 
+                    },
+                    { 
+                        urls: 'turn:openrelay.metered.ca:443', 
+                        username: 'openrelayproject', 
+                        credential: 'openrelayproject' 
+                    }
+                ],
+                'iceCandidatePoolSize': 10
+            }
+        });
+
+        peer.on('open', id => {
+            document.getElementById('my-id').innerText = id;
+            updateStatus("Ready");
+            addChatMessage("System: Ready. Use JSFiddle/HTTPS for best results.", "system");
+        });
+
+        peer.on('connection', c => {
+            conn = c;
+            setupEvents();
+            updateStatus("CONNECTED");
+        });
+
+        peer.on('call', call => {
+            navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+                call.answer(stream);
+                call.on('stream', rs => { 
+                    document.getElementById('remote-audio').srcObject = rs; 
+                    setMicUI(true); 
+                });
+            });
+        });
+
+        peer.on('error', err => {
+            updateStatus("Error: " + err.type);
+            console.error(err);
+        });
+
+        function connectToFriend() {
+            const id = document.getElementById('peer-id').value.trim();
+            if(!id) return;
+            conn = peer.connect(id, { reliable: true });
+            updateStatus("Connecting...");
+            setupEvents();
+        }
+
+        function setupEvents() {
+            conn.on('open', () => {
+                updateStatus("CONNECTED");
+                addChatMessage("System: Connected across states!", "system");
+                // Keep-alive ping for mobile browsers
+                setInterval(() => { if(conn.open) conn.send({type:'PING'}); }, 3000);
+            });
+            conn.on('data', data => {
+                if (data.type === 'CHAT') addChatMessage(data.text, 'friend');
+                if (data.type === 'CALL') strikeNumber(data.num);
+                if (data.type === 'WIN') { 
+                    document.getElementById('game-msg').innerText = "❌ FRIEND WON!"; 
+                    playTone(5); 
+                }
+            });
+        }
+
+        function setupNewGame() {
+            const board = document.getElementById('board');
+            board.innerHTML = '';
+            currentLines = 0;
+            const nums = Array.from({length: 25}, (_, i) => i + 1).sort(() => Math.random() - 0.5);
+            document.querySelectorAll('.letter').forEach(l => l.classList.remove('active'));
+            nums.forEach(num => {
+                const cell = document.createElement('div');
+                cell.className = 'cell'; cell.id = `cell-${num}`; cell.textContent = num;
+                cell.onclick = () => {
+                    if (audioCtx.state === 'suspended') audioCtx.resume();
+                    if (!cell.classList.contains('marked')) {
+                        if (conn && conn.open) conn.send({ type: 'CALL', num: num });
+                        strikeNumber(num);
+                    }
+                };
+                board.appendChild(cell);
+            });
+        }
+
+        function strikeNumber(num) {
+            const cell = document.getElementById(`cell-${num}`);
+            if (cell && !cell.classList.contains('marked')) {
+                cell.classList.add('marked');
+                checkBingo();
+            }
+        }
+
+        function checkBingo() {
+            const cells = Array.from(document.querySelectorAll('.cell'));
+            if(cells.length < 25) return;
+            let lines = 0;
+            for(let i=0; i<5; i++) {
+                if(cells.slice(i*5, i*5+5).every(c => c.classList.contains('marked'))) lines++;
+                if([0,1,2,3,4].every(j => cells[i+j*5].classList.contains('marked'))) lines++;
+            }
+            if([0,6,12,18,24].every(i => cells[i].classList.contains('marked'))) lines++;
+            if([4,8,12,16,20].every(i => cells[i].classList.contains('marked'))) lines++;
+            if (lines > currentLines) {
+                playTone(lines >= 5 ? 5 : 1);
+                if (lines >= 5 && conn && conn.open) {
+                    conn.send({ type: 'WIN' });
+                    document.getElementById('game-msg').innerText = "🏆 YOU WIN!";
+                }
+            }
+            currentLines = lines;
+            document.querySelectorAll('.letter').forEach((l, i) => { if (i < lines) l.classList.add('active'); });
+        }
+
+        async function toggleVoice() {
+            const id = document.getElementById('peer-id').value;
+            if (!localStream) {
+                try {
+                    localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    const call = peer.call(id, localStream);
+                    call.on('stream', rs => document.getElementById('remote-audio').srcObject = rs);
+                    setMicUI(true);
+                } catch (e) { alert("Mic Permission Denied!"); }
+            } else {
+                localStream.getTracks().forEach(t => t.stop());
+                localStream = null;
+                setMicUI(false);
+            }
+        }
+
+        function setMicUI(on) {
+            const btn = document.getElementById('voice-btn');
+            on ? btn.classList.add('active') : btn.classList.remove('active');
+        }
+
+        function sendChat() {
+            const input = document.getElementById('chat-msg');
+            if (input.value.trim() && conn && conn.open) {
+                conn.send({ type: 'CHAT', text: input.value });
+                addChatMessage(input.value, 'me');
+                input.value = '';
+            }
+        }
+
+        function addChatMessage(text, type) {
+            const box = document.getElementById('chat-box');
+            const d = document.createElement('div');
+            d.className = `msg ${type}`; d.innerText = text;
+            box.appendChild(d); box.scrollTop = box.scrollHeight;
+        }
+
+        function updateStatus(txt) {
+            const s = document.getElementById('status-tag');
+            s.innerText = "Status: " + txt;
+            s.style.color = txt === "CONNECTED" ? "green" : "#888";
+        }
+
+        function copyId() {
+            const id = document.getElementById('my-id').innerText;
+            navigator.clipboard.writeText(id);
+            alert("ID Copied!");
+        }
+
+        function playTone(d) {
+            const st = audioCtx.currentTime;
+            for (let t = 0; t < d; t += 0.25) {
+                const osc = audioCtx.createOscillator(); const g = audioCtx.createGain();
+                osc.frequency.setValueAtTime(d > 1 ? 440 + (t*50) : 523, st + t);
+                g.gain.setValueAtTime(0.05, st + t); g.gain.exponentialRampToValueAtTime(0.0001, st + t + 0.2);
+                osc.connect(g); g.connect(audioCtx.destination); osc.start(st + t); osc.stop(st + t + 0.2);
+            }
+        }
+    </script>
+</body>
+</html>
